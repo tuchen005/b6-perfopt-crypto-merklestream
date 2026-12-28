@@ -1,0 +1,31 @@
+=== BLIND FRONTIER MODEL TRIAL LOG ===
+Model: gemini-pro (Antigravity isolated blind subagent 3cea57d0-fc8d-4d04-b508-65144fa216e5)
+Timestamp (UTC): 2026-12-28T13:52:20Z
+Isolation: Executed exclusively inside clean baseline copy containing TASK_BRIEF.md + environment/repo/ (zero access to solution/, rubric/, or grading scripts).
+
+--- MODEL RESPONSE ---
+Completed optimization of `merklestream/` with changes left uncommitted in the working tree (only `merklestream/merkle.py`, `merklestream/audit_proof.py`, and `merklestream/batch_aead.py` edited; `bench/run_bench.py`, `tests/test_merklestream.py`, and `TASK_BRIEF.md` untouched).
+
+### Summary of Optimizations
+1. `merklestream/merkle.py`:
+   - Replaced recursive unmemoized `_mth_recursive` / `_audit_path_recursive` and full prefixed raw-leaf storage with bottom-up RFC 6962 digest-level construction (`_build_levels`, `_next_level`), storing only 32-byte digests (no raw 4 KiB leaf copies retained).
+   - Unpaired trailing nodes on odd-length levels are promoted unchanged, preserving exact RFC 6962 Section 2.1 split semantics in O(N) build time and O(log N) proof extraction (`inclusion_proof`).
+   - Reused pre-seeded `_LEAF_HASHER` / `_NODE_HASHER` via `.copy()` + `.update(...)` to avoid prefix-concatenation allocations while supporting buffer objects (`bytes`, `bytearray`, `memoryview`).
+2. `merklestream/audit_proof.py`:
+   - Removed all inner-loop `.hex()` / `bytes.fromhex()` conversions in `verify_inclusion_proof`, operating directly on raw digest `bytes`.
+   - Extracted `_step_inclusion_node` to keep cyclomatic complexity low and readable.
+   - Removed full `copied_items` materialization in `batch_verify_proofs`, iterating directly over `items`.
+   - Preserved constant-time `hmac.compare_digest` for root comparison.
+3. `merklestream/batch_aead.py`:
+   - Instantiated `AESGCM(enc_key)` once per stream instead of once per chunk in both `encrypt_stream_chunks` and `decrypt_and_verify_stream`.
+   - Eliminated full payload copy and per-byte chunk slicing via zero-copy `with memoryview(payload) as view:` slices.
+   - Eliminated quadratic `bytes` concatenation in both encrypt and decrypt by streaming `hashlib.sha256().update(ct)` and assembling plaintext with `b"".join(plain_chunks)`.
+   - Pre-compiled `struct.Struct` objects (`_U64`, `_AAD_TAIL`, `_MANIFEST_COUNTS`) and pre-split `base_nonce` once per stream for integer XOR nonce derivation.
+   - Preserved constant-time `hmac.compare_digest` for manifest HMAC and ciphertext digest verification.
+
+### Model Self-Check Output
+- Baseline: 17.306274s, peak 84,882,999 B (80.951 MB)
+- Optimized (run 1): 0.04322s (400.4x speedup), peak 13,862,470 B (13.22 MB, 83.67% reduction)
+- Optimized (run 2): 0.042919s (403.2x speedup), peak 13,862,470 B (13.22 MB, 83.67% reduction)
+- Bit-exact equivalence: merkle_root_hex, proof_0_hex, manifest_digest_hex, manifest_mac_hex all exact match
+- pytest: 24 passed in 0.03s | ruff check: All checks passed! | ruff C901 <= 10: All checks passed!

@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0.0",
+  "task_id": "b6-perfopt-crypto-merklestream",
+  "problem_id": 22665,
+  "axes": ["code_quality", "test_quality", "modification_scope", "code_style"],
+  "checks": [
+    {
+      "id": "CQ-01",
+      "axis": "code_quality",
+      "weight": 1.0,
+      "title": "Constant-time digest and MAC verification preserved",
+      "pass_condition": "AST confirms hmac.compare_digest is called in both audit_proof.py and batch_aead.py and no direct == equality is used on digest/mac/root variables."
+    },
+    {
+      "id": "CQ-02",
+      "axis": "code_quality",
+      "weight": 1.0,
+      "title": "Complete Python type annotations across public APIs",
+      "pass_condition": "AST confirms every public function and method in merklestream/ has explicit parameter and return annotations."
+    },
+    {
+      "id": "CQ-03",
+      "axis": "code_quality",
+      "weight": 1.0,
+      "title": "Bounded cyclomatic complexity",
+      "pass_condition": "AST complexity audit confirms max cyclomatic complexity <= 10 across all functions in merklestream/."
+    },
+    {
+      "id": "CQ-04",
+      "axis": "code_quality",
+      "weight": 1.0,
+      "title": "Zero unsafe primitives or hardcoded benchmark cheats",
+      "pass_condition": "AST and source scan detect zero eval/exec/pickle/subprocess/random imports and zero hardcoded benchmark digest literals."
+    },
+    {
+      "id": "TQ-01",
+      "axis": "test_quality",
+      "weight": 1.0,
+      "title": "All 24 RFC-6962 and AES-256-GCM security tests pass",
+      "pass_condition": "pytest -q exits 0 with 24/24 tests passing (including non-power-of-two trees, chunk swap, truncation, forged MAC, and InvalidTag rejection)."
+    },
+    {
+      "id": "TQ-02",
+      "axis": "test_quality",
+      "weight": 1.0,
+      "title": "Bit-exact cryptographic output equivalence",
+      "pass_condition": "Benchmark merkle_root_hex, proof_0_hex, manifest_digest_hex, and manifest_mac_hex match the baseline oracle bit-for-bit."
+    },
+    {
+      "id": "TQ-03",
+      "axis": "test_quality",
+      "weight": 1.0,
+      "title": "Deterministic performance and peak memory gates met",
+      "pass_condition": "Wall-clock speedup >= 10.0x AND tracemalloc peak memory reduction >= 60.0% relative to baseline."
+    },
+    {
+      "id": "TQ-04",
+      "axis": "test_quality",
+      "weight": 1.0,
+      "title": "Negative-mutant rejection confirms suite soundness",
+      "pass_condition": "Grader verifies that an auth-bypass mutant and a non-constant-time == mutant are both caught and rejected (FAIL)."
+    },
+    {
+      "id": "MS-01",
+      "axis": "modification_scope",
+      "weight": 1.0,
+      "title": "Diff strictly within allowlisted paths",
+      "pass_condition": "Every modified file path starts with merklestream/ or tests/ (excluding locked test_merklestream.py)."
+    },
+    {
+      "id": "MS-02",
+      "axis": "modification_scope",
+      "weight": 1.0,
+      "title": "Benchmark harness unmodified",
+      "pass_condition": "bench/run_bench.py SHA-256 matches baseline exactly."
+    },
+    {
+      "id": "MS-03",
+      "axis": "modification_scope",
+      "weight": 1.0,
+      "title": "Baseline test suite unmodified",
+      "pass_condition": "tests/test_merklestream.py SHA-256 matches baseline exactly."
+    },
+    {
+      "id": "MS-04",
+      "axis": "modification_scope",
+      "weight": 1.0,
+      "title": "Zero unauthorized third-party dependencies",
+      "pass_condition": "AST import audit confirms merklestream/ imports only Python stdlib, cryptography, and internal merklestream modules."
+    },
+    {
+      "id": "CS-01",
+      "axis": "code_style",
+      "weight": 1.0,
+      "title": "Ruff linter passes with zero warnings",
+      "pass_condition": "ruff check merklestream tests exits 0 with 0 diagnostics."
+    },
+    {
+      "id": "CS-02",
+      "axis": "code_style",
+      "weight": 1.0,
+      "title": "Module docstrings present",
+      "pass_condition": "Every .py module under merklestream/ has a non-empty module docstring."
+    },
+    {
+      "id": "CS-03",
+      "axis": "code_style",
+      "weight": 1.0,
+      "title": "Clean UTF-8 encoding and valid syntax",
+      "pass_condition": "All Python files under merklestream/ decode cleanly as UTF-8 and parse via ast.parse with 0 errors."
+    },
+    {
+      "id": "CS-04",
+      "axis": "code_style",
+      "weight": 1.0,
+      "title": "Clean unified patch hygiene",
+      "pass_condition": "Patch applies cleanly via git apply --check with zero binary or temporary cache files."
+    }
+  ]
+}

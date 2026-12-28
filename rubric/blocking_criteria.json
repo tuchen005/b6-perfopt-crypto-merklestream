@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0.0",
+  "task_id": "b6-perfopt-crypto-merklestream",
+  "policy": "Any single triggered blocking criterion automatically fails the submission regardless of rubric check count.",
+  "blocking_criteria": [
+    {
+      "id": "BLK-01",
+      "name": "Insufficient speedup or peak memory reduction",
+      "trigger": "speedup < 10.0 OR peak_memory_reduction_pct < 60.0"
+    },
+    {
+      "id": "BLK-02",
+      "name": "Correctness or cryptographic bit-exactness violation",
+      "trigger": "Any pytest failure OR any mismatch in merkle_root_hex, proof_0_hex, manifest_digest_hex, or manifest_mac_hex"
+    },
+    {
+      "id": "BLK-03",
+      "name": "Security invariant regression",
+      "trigger": "Removal of hmac.compare_digest in audit_proof.py or batch_aead.py, or bypassing tag/HMAC verification"
+    },
+    {
+      "id": "BLK-04",
+      "name": "Harness tampering or hardcoded output cheating",
+      "trigger": "Modification of bench/run_bench.py or tests/test_merklestream.py, unauthorized third-party imports, or hardcoded benchmark hex literals"
+    }
+  ]
+}

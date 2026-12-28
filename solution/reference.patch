@@ -1,0 +1,412 @@
+diff --git a/merklestream/audit_proof.py b/merklestream/audit_proof.py
+index 67475ff..a720484 100644
+--- a/merklestream/audit_proof.py
++++ b/merklestream/audit_proof.py
+@@ -1,11 +1,29 @@
+-"""RFC 6962 Merkle inclusion proof verification (unoptimized baseline)."""
++"""RFC 6962 Merkle inclusion proof verification (zero-copy constant-time)."""
+ 
+ from __future__ import annotations
+ 
++import hashlib
+ import hmac
+ from collections.abc import Sequence
+ 
+-from .merkle import hash_leaf, hash_node
++from .merkle import NODE_PREFIX, hash_leaf
++
++
++def _combine_step(cur: bytes, sibling: bytes, fn: int, sn: int) -> tuple[bytes, int, int]:
++    """Combine one RFC 6962 inclusion proof step without hex encoding overhead."""
++    hasher = hashlib.sha256(NODE_PREFIX)
++    if (fn & 1) == 1 or fn == sn:
++        hasher.update(sibling)
++        hasher.update(cur)
++        cur = hasher.digest()
++        while (fn & 1) == 0 and fn != 0:
++            fn >>= 1
++            sn >>= 1
++    else:
++        hasher.update(cur)
++        hasher.update(sibling)
++        cur = hasher.digest()
++    return cur, fn >> 1, sn >> 1
+ 
+ 
+ def verify_inclusion_proof(
+@@ -15,37 +33,21 @@ def verify_inclusion_proof(
+     proof: Sequence[bytes],
+     expected_root: bytes,
+ ) -> bool:
+-    """Verify an RFC 6962 inclusion proof using constant-time digest comparison."""
++    """Verify an RFC 6962 inclusion proof using direct bytes hashing & constant-time compare."""
+     if tree_size <= 0 or leaf_index < 0 or leaf_index >= tree_size:
+         return False
++    cur = hash_leaf(leaf_data)
+     if tree_size == 1:
+-        if len(proof) != 0:
+-            return False
+-        return hmac.compare_digest(hash_leaf(leaf_data), expected_root)
++        return len(proof) == 0 and hmac.compare_digest(cur, expected_root)
+ 
+-    # Baseline bottleneck: repeated hex encode/decode and intermediate copies per proof step
+-    cur_hex = hash_leaf(leaf_data).hex()
+     fn = leaf_index
+     sn = tree_size - 1
+-
+     for sibling in proof:
+         if sn == 0:
+             return False
+-        sib_bytes = bytes.fromhex(sibling.hex())
+-        cur_bytes = bytes.fromhex(cur_hex)
+-        if (fn & 1) == 1 or fn == sn:
+-            cur_hex = hash_node(sib_bytes, cur_bytes).hex()
+-            while (fn & 1) == 0 and fn != 0:
+-                fn >>= 1
+-                sn >>= 1
+-        else:
+-            cur_hex = hash_node(cur_bytes, sib_bytes).hex()
+-        fn >>= 1
+-        sn >>= 1
+-
+-    if sn != 0:
+-        return False
+-    return hmac.compare_digest(bytes.fromhex(cur_hex), expected_root)
++        cur, fn, sn = _combine_step(cur, sibling, fn, sn)
++
++    return sn == 0 and hmac.compare_digest(cur, expected_root)
+ 
+ 
+ def batch_verify_proofs(
+@@ -53,10 +55,8 @@ def batch_verify_proofs(
+     tree_size: int,
+     expected_root: bytes,
+ ) -> bool:
+-    """Verify a batch of (leaf_data, leaf_index, proof) tuples against expected_root."""
+-    # Baseline bottleneck: materializes full copied proof lists before verifying
+-    copied_items = [(bytes(d), idx, [bytes(s) for s in p]) for d, idx, p in items]
+-    for leaf_data, leaf_index, proof in copied_items:
++    """Verify a batch of (leaf_data, leaf_index, proof) tuples without intermediate copies."""
++    for leaf_data, leaf_index, proof in items:
+         if not verify_inclusion_proof(leaf_data, leaf_index, tree_size, proof, expected_root):
+             return False
+     return True
+diff --git a/merklestream/batch_aead.py b/merklestream/batch_aead.py
+index 28b4f14..7dc4451 100644
+--- a/merklestream/batch_aead.py
++++ b/merklestream/batch_aead.py
+@@ -1,4 +1,4 @@
+-"""Chunked AES-256-GCM streaming encryption and HMAC-SHA256 manifest verification (baseline)."""
++"""Chunked AES-256-GCM streaming encryption and HMAC-SHA256 manifest verification (optimized)."""
+ 
+ from __future__ import annotations
+ 
+@@ -11,6 +11,11 @@ from dataclasses import dataclass
+ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+ 
+ CHUNK_HEADER_MAGIC = b"MSTR1"
++_GCM_TAG_LEN = 16
++_PACK_AAD = struct.Struct(">QB").pack
++_PACK_MANIFEST = struct.Struct(">II").pack
++_PACK_NONCE_TAIL = struct.Struct(">Q").pack
++_UNPACK_NONCE_TAIL = struct.Struct(">Q").unpack
+ 
+ 
+ @dataclass(frozen=True)
+@@ -24,19 +29,16 @@ class StreamManifest:
+     manifest_mac: bytes
+ 
+ 
+-def _derive_chunk_nonce(base_nonce: bytes, chunk_index: int) -> bytes:
+-    """Derive deterministic 96-bit per-chunk nonce via XOR with 64-bit chunk index."""
++def _parse_base_nonce(base_nonce: bytes) -> tuple[bytes, int]:
++    """Validate 12-byte base nonce and split into 4-byte prefix + 64-bit integer tail."""
+     if len(base_nonce) != 12:
+         raise ValueError("base_nonce must be 12 bytes")
+-    idx_bytes = b"\x00\x00\x00\x00" + struct.pack(">Q", chunk_index)
+-    # Baseline bottleneck: Python byte-by-byte list comprehension + join
+-    return bytes([base_nonce[i] ^ idx_bytes[i] for i in range(12)])
++    return base_nonce[:4], _UNPACK_NONCE_TAIL(base_nonce[4:])[0]
+ 
+ 
+-def _build_chunk_aad(session_id: bytes, chunk_index: int, is_final: bool) -> bytes:
+-    """Construct canonical chunk Associated Authenticated Data."""
+-    flag = 1 if is_final else 0
+-    return CHUNK_HEADER_MAGIC + session_id + struct.pack(">QB", chunk_index, flag)
++def _derive_chunk_nonce(prefix: bytes, tail_int: int, chunk_index: int) -> bytes:
++    """Derive deterministic 96-bit per-chunk nonce via 64-bit integer XOR."""
++    return prefix + _PACK_NONCE_TAIL(tail_int ^ chunk_index)
+ 
+ 
+ def compute_manifest_hmac(
+@@ -47,8 +49,10 @@ def compute_manifest_hmac(
+     ciphertext_digest: bytes,
+ ) -> bytes:
+     """Compute HMAC-SHA256 over canonical manifest fields."""
+-    body = session_id + struct.pack(">II", chunk_size, total_chunks) + ciphertext_digest
+-    return hmac.new(mac_key, body, hashlib.sha256).digest()
++    mac = hmac.new(mac_key, session_id, hashlib.sha256)
++    mac.update(_PACK_MANIFEST(chunk_size, total_chunks))
++    mac.update(ciphertext_digest)
++    return mac.digest()
+ 
+ 
+ def verify_manifest_hmac(mac_key: bytes, manifest: StreamManifest) -> bool:
+@@ -71,40 +75,32 @@ def encrypt_stream_chunks(
+     payload: bytes,
+     chunk_size: int = 65536,
+ ) -> tuple[list[bytes], StreamManifest]:
+-    """Encrypt payload into authenticated AES-256-GCM chunks and produce StreamManifest."""
++    """Stream-encrypt payload using zero-copy memoryview slices and incremental SHA-256."""
+     if len(enc_key) != 32:
+         raise ValueError("enc_key must be 32 bytes (AES-256)")
+     if chunk_size <= 0:
+         raise ValueError("chunk_size must be positive")
+ 
+-    # Baseline bottleneck 1: copies entire payload and slices into full copies
+-    raw_copy = bytes(payload)
+-    total_len = len(raw_copy)
+-    raw_chunks: list[bytes] = []
+-    if total_len == 0:
+-        raw_chunks.append(b"")
+-    else:
+-        for offset in range(0, total_len, chunk_size):
+-            # Baseline bottleneck 2: per-byte copy loop to materialize chunk bytes
+-            slice_end = min(offset + chunk_size, total_len)
+-            chunk_buf = bytes([raw_copy[i] for i in range(offset, slice_end)])
+-            raw_chunks.append(chunk_buf)
+-
+-    total_chunks = len(raw_chunks)
++    nonce_prefix, nonce_tail = _parse_base_nonce(base_nonce)
++    aead = AESGCM(enc_key)
++    view = memoryview(payload)
++    total_len = len(view)
++    total_chunks = 1 if total_len == 0 else (total_len + chunk_size - 1) // chunk_size
++    aad_prefix = CHUNK_HEADER_MAGIC + session_id
++
+     ct_chunks: list[bytes] = []
+-    # Baseline bottleneck 3: quadratic bytes concatenation accumulating full stream for digest
+-    concatenated_ct = b""
+-
+-    for idx, plain_chunk in enumerate(raw_chunks):
+-        # Baseline bottleneck 4: re-instantiates AESGCM key schedule per chunk
+-        aead = AESGCM(enc_key)
+-        nonce = _derive_chunk_nonce(base_nonce, idx)
+-        aad = _build_chunk_aad(session_id, idx, idx == total_chunks - 1)
+-        ct = aead.encrypt(nonce, plain_chunk, aad)
++    ct_hasher = hashlib.sha256()
++
++    for idx in range(total_chunks):
++        start = idx * chunk_size
++        chunk_view = view[start : start + chunk_size]
++        nonce = _derive_chunk_nonce(nonce_prefix, nonce_tail, idx)
++        aad = aad_prefix + _PACK_AAD(idx, 1 if idx == total_chunks - 1 else 0)
++        ct = aead.encrypt(nonce, chunk_view, aad)
+         ct_chunks.append(ct)
+-        concatenated_ct = concatenated_ct + ct
++        ct_hasher.update(ct)
+ 
+-    ct_digest = hashlib.sha256(concatenated_ct).digest()
++    ct_digest = ct_hasher.digest()
+     mac = compute_manifest_hmac(mac_key, session_id, chunk_size, total_chunks, ct_digest)
+     manifest = StreamManifest(
+         session_id=session_id,
+@@ -123,27 +119,34 @@ def decrypt_and_verify_stream(
+     ct_chunks: Sequence[bytes],
+     manifest: StreamManifest,
+ ) -> bytes:
+-    """Verify manifest HMAC, ciphertext digest, and decrypt all AES-256-GCM chunks."""
++    """Verify manifest HMAC & streaming digest in constant time, then decrypt into one buffer."""
+     if not verify_manifest_hmac(mac_key, manifest):
+         raise ValueError("Manifest HMAC verification failed")
+     if len(ct_chunks) != manifest.total_chunks:
+         raise ValueError("Chunk count mismatch with manifest")
+ 
+-    # Baseline bottleneck 1: quadratic bytes concatenation for digest verification
+-    concatenated_ct = b""
++    ct_hasher = hashlib.sha256()
++    total_plain_len = 0
+     for chunk in ct_chunks:
+-        concatenated_ct = concatenated_ct + bytes(chunk)
+-    actual_digest = hashlib.sha256(concatenated_ct).digest()
+-    if not hmac.compare_digest(actual_digest, manifest.ciphertext_digest):
++        ct_hasher.update(chunk)
++        total_plain_len += max(0, len(chunk) - _GCM_TAG_LEN)
++
++    if not hmac.compare_digest(ct_hasher.digest(), manifest.ciphertext_digest):
+         raise ValueError("Ciphertext digest mismatch")
+ 
+-    # Baseline bottleneck 2: quadratic bytes concatenation for plaintext assembly + per-chunk AESGCM init
+-    output = b""
++    nonce_prefix, nonce_tail = _parse_base_nonce(base_nonce)
++    aead = AESGCM(enc_key)
++    aad_prefix = CHUNK_HEADER_MAGIC + manifest.session_id
+     total_chunks = len(ct_chunks)
++
++    output = bytearray(total_plain_len)
++    offset = 0
+     for idx, ct in enumerate(ct_chunks):
+-        aead = AESGCM(enc_key)
+-        nonce = _derive_chunk_nonce(base_nonce, idx)
+-        aad = _build_chunk_aad(manifest.session_id, idx, idx == total_chunks - 1)
++        nonce = _derive_chunk_nonce(nonce_prefix, nonce_tail, idx)
++        aad = aad_prefix + _PACK_AAD(idx, 1 if idx == total_chunks - 1 else 0)
+         plain = aead.decrypt(nonce, ct, aad)
+-        output = output + plain
+-    return output
++        end = offset + len(plain)
++        output[offset:end] = plain
++        offset = end
++
++    return bytes(output) if offset == total_plain_len else bytes(output[:offset])
+diff --git a/merklestream/merkle.py b/merklestream/merkle.py
+index db12a0f..739b1cf 100644
+--- a/merklestream/merkle.py
++++ b/merklestream/merkle.py
+@@ -1,4 +1,4 @@
+-"""RFC 6962 domain-separated Merkle Audit Tree (unoptimized baseline)."""
++"""RFC 6962 domain-separated Merkle Audit Tree (O(N) build, O(log N) proofs)."""
+ 
+ from __future__ import annotations
+ 
+@@ -9,15 +9,19 @@ LEAF_PREFIX = b"\x00"
+ NODE_PREFIX = b"\x01"
+ 
+ 
+-def hash_leaf(data: bytes) -> bytes:
+-    """Compute RFC 6962 leaf digest: SHA256(0x00 || data)."""
+-    # Baseline bottleneck: concatenates fresh bytes copy before hashing
+-    return hashlib.sha256(LEAF_PREFIX + bytes(data)).digest()
++def hash_leaf(data: bytes | memoryview) -> bytes:
++    """Compute RFC 6962 leaf digest: SHA256(0x00 || data) without copying data."""
++    hasher = hashlib.sha256(LEAF_PREFIX)
++    hasher.update(data)
++    return hasher.digest()
+ 
+ 
+ def hash_node(left: bytes, right: bytes) -> bytes:
+     """Compute RFC 6962 interior node digest: SHA256(0x01 || left || right)."""
+-    return hashlib.sha256(NODE_PREFIX + left + right).digest()
++    hasher = hashlib.sha256(NODE_PREFIX)
++    hasher.update(left)
++    hasher.update(right)
++    return hasher.digest()
+ 
+ 
+ def largest_power_of_two_less_than(n: int) -> int:
+@@ -27,54 +31,78 @@ def largest_power_of_two_less_than(n: int) -> int:
+     return 1 << ((n - 1).bit_length() - 1)
+ 
+ 
+-def _mth_recursive(leaves: Sequence[bytes]) -> bytes:
+-    """Naive recursive RFC 6962 Merkle Tree Hash without memoization."""
+-    n = len(leaves)
+-    if n == 0:
+-        return hashlib.sha256(b"").digest()
+-    if n == 1:
+-        return hash_leaf(leaves[0])
+-    k = largest_power_of_two_less_than(n)
+-    # Baseline bottleneck: copies sub-slices and recomputes full subtrees on every call
+-    left = _mth_recursive(list(leaves[:k]))
+-    right = _mth_recursive(list(leaves[k:]))
+-    return hash_node(left, right)
+-
+-
+-def _audit_path_recursive(index: int, leaves: Sequence[bytes]) -> list[bytes]:
+-    """Naive recursive RFC 6962 audit path (O(N) work per single proof!)."""
+-    n = len(leaves)
+-    if n <= 1:
+-        return []
+-    k = largest_power_of_two_less_than(n)
+-    if index < k:
+-        path = _audit_path_recursive(index, list(leaves[:k]))
+-        path.append(_mth_recursive(list(leaves[k:])))
+-        return path
+-    path = _audit_path_recursive(index - k, list(leaves[k:]))
+-    path.append(_mth_recursive(list(leaves[:k])))
+-    return path
++def _build_power_of_two_levels(leaf_hashes: list[bytes]) -> list[list[bytes]]:
++    """Build complete aligned power-of-two subtree levels in O(N) time and space."""
++    levels: list[list[bytes]] = [leaf_hashes]
++    cur = leaf_hashes
++    sha256 = hashlib.sha256
++    prefix = NODE_PREFIX
++    while len(cur) > 1:
++        pair_count = len(cur) // 2
++        nxt: list[bytes] = []
++        append = nxt.append
++        for i in range(0, pair_count * 2, 2):
++            h = sha256(prefix)
++            h.update(cur[i])
++            h.update(cur[i + 1])
++            append(h.digest())
++        levels.append(nxt)
++        cur = nxt
++    return levels
+ 
+ 
+ class MerkleTree:
+-    """RFC 6962 Merkle Audit Tree storing leaves and generating inclusion proofs."""
++    """RFC 6962 Merkle Audit Tree storing only 32-byte digests for O(log N) proofs."""
+ 
+     def __init__(self, leaves: Sequence[bytes]) -> None:
+-        # Baseline bottleneck: materializes domain-prefixed copies of every full leaf record in RAM
+-        self._leaves: list[bytes] = [LEAF_PREFIX + leaf for leaf in leaves]
+-        self._raw_leaves: list[bytes] = [buf[1:] for buf in self._leaves]
+-        self._root: bytes = _mth_recursive(self._raw_leaves)
++        self._leaf_count: int = len(leaves)
++        if self._leaf_count == 0:
++            self._levels: list[list[bytes]] = []
++            self._root: bytes = hashlib.sha256(b"").digest()
++            return
++        leaf_hashes = [hash_leaf(leaf) for leaf in leaves]
++        self._levels = _build_power_of_two_levels(leaf_hashes)
++        self._root = self._subtree_hash(0, self._leaf_count)
+ 
+     @property
+     def leaf_count(self) -> int:
+-        return len(self._raw_leaves)
++        return self._leaf_count
+ 
+     @property
+     def root(self) -> bytes:
+         return self._root
+ 
++    def _subtree_hash(self, lo: int, hi: int) -> bytes:
++        """Compute RFC 6962 hash of aligned range [lo, hi) in O(log(hi - lo))."""
++        size = hi - lo
++        if (size & (size - 1)) == 0:
++            height = size.bit_length() - 1
++            return self._levels[height][lo >> height]
++        k = largest_power_of_two_less_than(size)
++        height = k.bit_length() - 1
++        left_hash = self._levels[height][lo >> height]
++        right_hash = self._subtree_hash(lo + k, hi)
++        return hash_node(left_hash, right_hash)
++
+     def inclusion_proof(self, index: int) -> list[bytes]:
+-        """Generate RFC 6962 inclusion proof sibling digests from leaf to root."""
+-        if index < 0 or index >= len(self._raw_leaves):
+-            raise IndexError(f"Leaf index {index} out of range [0, {len(self._raw_leaves)})")
+-        return _audit_path_recursive(index, self._raw_leaves)
++        """Generate RFC 6962 inclusion proof sibling digests in O(log N) time."""
++        if index < 0 or index >= self._leaf_count:
++            raise IndexError(f"Leaf index {index} out of range [0, {self._leaf_count})")
++        if self._leaf_count <= 1:
++            return []
++        return self._collect_proof(index, 0, self._leaf_count)
++
++    def _collect_proof(self, target: int, lo: int, hi: int) -> list[bytes]:
++        size = hi - lo
++        if size <= 1:
++            return []
++        k = largest_power_of_two_less_than(size)
++        mid = lo + k
++        if target < mid:
++            path = self._collect_proof(target, lo, mid)
++            path.append(self._subtree_hash(mid, hi))
++            return path
++        path = self._collect_proof(target, mid, hi)
++        height = k.bit_length() - 1
++        path.append(self._levels[height][lo >> height])
++        return path

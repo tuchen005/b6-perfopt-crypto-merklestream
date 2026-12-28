@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+.venv/
+.tmp_eval/
+.blind_trial_workspace/
+*.egg-info/

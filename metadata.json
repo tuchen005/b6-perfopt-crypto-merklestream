@@ -1,0 +1,42 @@
+{
+  "problem_id": 22665,
+  "series_item": "#13652",
+  "category": "B6 Performance Optimization \u00b7 \u5bc6\u7801\u5b66\u5e93 \u00b7 \u4e13\u5bb6",
+  "topic_slug": "b6-perfopt-crypto-merklestream-13652",
+  "format": "Harbor + Offline Python 3.12+ venv",
+  "license": "MIT",
+  "ai_training_and_modification_granted": true,
+  "rubric_axes": [
+    "code_quality",
+    "test_quality",
+    "modification_scope",
+    "code_style"
+  ],
+  "rubric_checks_count": 16,
+  "blocking_criteria_count": 4,
+  "blind_model_trials_count": 1,
+  "sha256_manifest": {
+    "instruction.md": "aa3455a36d9f647ef6f2b999bfa6776988bf689aaf13ae32f9eeaeded39b57cd",
+    "task.toml": "6d0a43549bdb7cf7d35b16c6ff5a8141e7b0b99b5226c79751f16c9312572e5d",
+    "LICENSE": "10630b93d1d25d96ab5681c8f93abaf7ec37831559d6066579e9ffc992e24d53",
+    "PROVENANCE_AND_LICENSE.md": "bb5c21640cce1aa2e935b59de1aac4ec4a3616bfcbf138c17f51a0e4cf3582ad",
+    "environment/Dockerfile": "30d9348b5202a2874672b2abd9447b128bc0fde23d73c01d4b51c437f24c8e68",
+    "environment/requirements-lock.txt": "1201b68e39c644a92623645300060885d5640793b86c25f06d842574d4cdd52b",
+    "environment/repo/merklestream/merkle.py": "0a93fa12c6d51a3f6c7b85b04793f320321b8e3dd299064c552c27fa9cba5dab",
+    "environment/repo/merklestream/audit_proof.py": "9b24e3aec393ded6895d7aa8904696a3ea211a4095d7bd1610978037a7a20af5",
+    "environment/repo/merklestream/batch_aead.py": "f37303810a67377c277296ea967e2af3da7b1c715ca2b234ec3b9afddb87271f",
+    "environment/repo/bench/run_bench.py": "6eb6ba9a3fbe28baa9c5ed4275af31e06aa1da69549f65680e84b51c6d4e5f45",
+    "environment/repo/tests/test_merklestream.py": "f8ee9055d35c47c87bcc0432ed23f98ef7389fb3c23039e0fd9a9e571cb742e4",
+    "solution/solve.sh": "3a9eb33f9a35e8784cdc612608dcc5dfa6bbf07b3161471d1f1bb693a71b81d4",
+    "solution/reference.patch": "685ce66ee9e8128510b28bb381769e7bbdbc5b25b563dd133b48c368c000cfd2",
+    "rubric/rubric.json": "8eddd9dfe9e107ec4749266282b272f65dc24a6de08dc00dd6704cef80e799f2",
+    "rubric/blocking_criteria.json": "9b6c2f291bff23d16f9181f1ca057fb8c7b988e3d3ab0005f2fb49c830b1dbe5",
+    "tests/check_package.py": "2eec526a79a7caddd1d7104b740734258dd891281d2c5315320f587cbfb07951",
+    "tests/grade_rubric.py": "756699446b9d166269787c303733f8e47f9250c70d398f7ab5a3eafb3bb0bf91",
+    "tests/verify_trial_artifact.py": "51069e6029ff04da82ab3f65a775a3c93b0aba5541098fd3729d83387d95a842",
+    "tests/check_license.py": "6c1e2336adc59235bad22323dbb3fa3d3655b21a2e9fd3156eeed070ddcf17eb",
+    "model_trials/prompt.md": "d544033808785e986085d0d81850a83e30f134e6dc2501d6a2e736cba74e2005",
+    "model_trials/model_patch.diff": "0aa68a5c80f11d8217b77d611fa80324efe6eed8a7aa833404602b5ab39a268a",
+    "model_trials/trial_grading_report.json": "0fd52dd0ba5739e06740003441fd2ea24b79c4ab3ea9b8867096b60df810d982"
+  }
+}
